@@ -22,7 +22,7 @@ import (
 	readiumaudio "github.com/nohles/go-toolkit/pkg/parser/audio"
 )
 
-const ExtractorVersion = "reader-inspector-v3"
+const ExtractorVersion = "reader-inspector-v4"
 
 const (
 	maxArchiveEntries   = 100_000
@@ -107,6 +107,11 @@ func Inspect(req Request) (Result, error) {
 	ext := strings.ToLower(filepath.Ext(req.FilePath))
 	switch req.MediaKind {
 	case "books":
+		if ext == ".azw3" || ext == ".mobi" {
+			result.Diagnostics.Format = ext[1:]
+			err = inspectMOBI(req, &result, info.Size())
+			break
+		}
 		result.Diagnostics.Format = "epub"
 		err = inspectEPUB(req, &result)
 	case "comics":
