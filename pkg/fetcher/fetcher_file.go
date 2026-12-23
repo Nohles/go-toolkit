@@ -15,6 +15,7 @@ import (
 
 	"github.com/nohles/go-toolkit/pkg/manifest"
 	"github.com/nohles/go-toolkit/pkg/mediatype"
+	"github.com/nohles/go-toolkit/pkg/util/url"
 )
 
 // Provides access to resources on the local file system.
@@ -55,12 +56,12 @@ func (f *FileFetcher) Links(ctx context.Context) (manifest.LinkList, error) {
 			}
 
 			rel := strings.TrimPrefix(strings.TrimPrefix(apath, xpath), string(filepath.Separator))
-			href, err := manifest.NewHREFFromString(filepath.ToSlash(filepath.Join(href, rel)), false)
+			hrefURL, err := url.URLFromLiteralPath(filepath.ToSlash(filepath.Join(href, rel)))
 			if err != nil {
 				return err
 			}
 			link := manifest.Link{
-				Href: href,
+				Href: manifest.NewHREF(hrefURL),
 			}
 
 			f, err := os.Open(apath)

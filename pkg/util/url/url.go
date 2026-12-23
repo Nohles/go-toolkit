@@ -30,10 +30,39 @@ type URL interface {
 	Equivalent(url URL) bool // Returns whether the receiver is equivalent to the given `url` after normalization.
 }
 
+// Different spellings of one path, such as "a(1)" and "a%281%29", are equivalent. An
+// escaped slash is not a separator, so a path with one is compared as it is spelled.
+func comparableString(u URL) string {
+	raw := *u.Normalize().Raw()
+	if !strings.Contains(strings.ToUpper(raw.RawPath), "%2F") {
+		raw.RawPath = ""
+	}
+	return raw.String()
+}
+
 // Creates a [RelativeURL] from a percent-decoded path.
 func URLFromDecodedPath(path string) (RelativeURL, error) {
 	return RelativeURLFromString(extensions.AddPercentEncodingPath(path))
 }
+
+// Creates a [RelativeURL] from a literal path: the name of a file in a directory or
+// of an entry in an archive, in which '%', '#', '?' and ':' are ordinary characters.
+//
+// A path without any of them is parsed as is, which keeps the spelling of its URL,
+// and so of the locators already saved for it.
+func URLFromLiteralPath(path string) (RelativeURL, error) {
+	firstSegment, _, _ := strings.Cut(path, "/")
+	if !strings.ContainsAny(path, "%#?") && !strings.Contains(firstSegment, ":") {
+		if u, err := RelativeURLFromString(path); err == nil {
+			return u, nil
+		}
+	}
+	return RelativeURLFromString(literalPathEscaper.Replace(extensions.AddPercentEncodingPath(path)))
+}
+
+// Escapes what [extensions.AddPercentEncodingPath] leaves to the query, the fragment
+// and the scheme.
+var literalPathEscaper = strings.NewReplacer("#", "%23", "?", "%3F", ":", "%3A")
 
 // A proxy for [URLFromString] that panics on error.
 func MustURLFromString(url string) URL {
@@ -197,7 +226,7 @@ func (u RelativeURL) Raw() *gurl.URL {
 
 // Equivalent implements URL
 func (u RelativeURL) Equivalent(url URL) bool {
-	return u.Normalize().String() == url.Normalize().String()
+	return comparableString(u) == comparableString(url)
 }
 
 // Creates a [RelativeURL] from its encoded string representation.
@@ -347,7 +376,7 @@ func (u AbsoluteURL) Raw() *gurl.URL {
 
 // Equivalent implements URL
 func (u AbsoluteURL) Equivalent(url URL) bool {
-	return u.Normalize().String() == url.Normalize().String()
+	return comparableString(u) == comparableString(url)
 }
 
 // Identifies the type of URL.

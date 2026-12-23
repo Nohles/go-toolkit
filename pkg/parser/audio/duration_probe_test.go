@@ -3,11 +3,15 @@ package audio
 import (
 	"encoding/binary"
 	"math"
+	"os"
+	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/nohles/go-toolkit/pkg/fetcher"
 	"github.com/nohles/go-toolkit/pkg/manifest"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // bytesResource wraps a byte slice as a fetcher.Resource for probe tests.
@@ -16,7 +20,7 @@ func bytesResource(b []byte) (fetcher.Resource, int64) {
 	return fetcher.NewBytesResource(link, func() []byte { return b }), int64(len(b))
 }
 
-func TestProbeWAVDuration(t *testing.T) {
+func oneSecondWAV() []byte {
 	le := binary.LittleEndian
 	var buf []byte
 	put16 := func(v uint16) { buf = le.AppendUint16(buf, v) }
@@ -38,8 +42,25 @@ func TestProbeWAVDuration(t *testing.T) {
 	put32(uint32(len(data)))
 	buf = append(buf, data...)
 
-	res, size := bytesResource(buf)
+	return buf
+}
+
+func TestProbeWAVDuration(t *testing.T) {
+	res, size := bytesResource(oneSecondWAV())
 	assert.InDelta(t, 1.0, probeWAVDuration(t.Context(), res, size), 0.0001)
+}
+
+func TestInspectFileDurationWithURLDelimiters(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows filenames cannot contain colons or question marks")
+	}
+	for _, basename := range []string{"Book: Chapter 1.wav", "Book #1 (100%?).wav"} {
+		t.Run(basename, func(t *testing.T) {
+			filePath := filepath.Join(t.TempDir(), basename)
+			require.NoError(t, os.WriteFile(filePath, oneSecondWAV(), 0o600))
+			assert.InDelta(t, 1.0, InspectFileDuration(filePath), 0.0001)
+		})
+	}
 }
 
 // Trailing garbage past the RIFF-declared size must not corrupt the duration.

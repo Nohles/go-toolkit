@@ -260,3 +260,22 @@ func TestFileFetcherConcurrentRequestLifecycle(t *testing.T) {
 	f.Close()
 	require.Empty(t, f.resources)
 }
+
+func TestFileFetcherLiteralFileNames(t *testing.T) {
+	directory := t.TempDir()
+	names := []string{"Issue #12.txt", "100%.txt", "a%20b.txt", "It's(1).txt"}
+	for _, name := range names {
+		require.NoError(t, os.WriteFile(filepath.Join(directory, name), []byte(name), 0o644))
+	}
+	fetcher := NewFileFetcher("", directory)
+	defer fetcher.Close()
+	links, err := fetcher.Links(t.Context())
+	require.NoError(t, err)
+	found := make([]string, 0, len(links))
+	for _, link := range links {
+		content, rerr := fetcher.Get(t.Context(), link).Read(t.Context(), 0, 0)
+		require.Nil(t, rerr, link.Href.String())
+		found = append(found, string(content))
+	}
+	assert.ElementsMatch(t, names, found)
+}

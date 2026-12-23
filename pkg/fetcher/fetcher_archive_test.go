@@ -1,7 +1,10 @@
 package fetcher
 
 import (
+	"archive/zip"
 	"bytes"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/nohles/go-toolkit/pkg/manifest"
@@ -166,4 +169,32 @@ func TestArchiveFetcherEfficientStream(t *testing.T) {
 		require.True(t, ok)
 		assert.False(t, es.HasEfficientStream(), "deflated entry should not advertise efficient streaming")
 	})
+}
+
+func TestArchiveFetcherLiteralEntryNames(t *testing.T) {
+	names := []string{"Page #1.png", "100%.png", "a%20b.png", "Why?.png", "01: Start.png"}
+	filename := filepath.Join(t.TempDir(), "pages.cbz")
+	file, err := os.Create(filename)
+	require.NoError(t, err)
+	writer := zip.NewWriter(file)
+	for _, name := range names {
+		entry, err := writer.Create(name)
+		require.NoError(t, err)
+		_, err = entry.Write([]byte(name))
+		require.NoError(t, err)
+	}
+	require.NoError(t, writer.Close())
+	require.NoError(t, file.Close())
+
+	fetcher, err := NewArchiveFetcherFromPath(t.Context(), filename)
+	require.NoError(t, err)
+	defer fetcher.Close()
+	links, err := fetcher.Links(t.Context())
+	require.NoError(t, err)
+	require.Len(t, links, len(names))
+	for index, link := range links {
+		content, rerr := fetcher.Get(t.Context(), link).Read(t.Context(), 0, 0)
+		require.Nil(t, rerr, link.Href.String())
+		assert.Equal(t, names[index], string(content))
+	}
 }
