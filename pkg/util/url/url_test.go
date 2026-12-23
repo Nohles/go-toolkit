@@ -441,6 +441,39 @@ func TestNormalize(t *testing.T) {
 	assert.Equal(t, "http://user:password@example.com:443/foo?b=b&a=a#fragment", u.Normalize().String())
 }
 
+func TestEquivalentIgnoresPathSpelling(t *testing.T) {
+	assert.True(t, MustURLFromString("a(1)'s.png").Equivalent(MustURLFromString("a%281%29%27s.png")))
+	assert.False(t, MustURLFromString("a%2Fb.png").Equivalent(MustURLFromString("a/b.png")))
+}
+
+func TestURLFromLiteralPath(t *testing.T) {
+	for path, expected := range map[string]string{
+		// The spelling of names that parse as they are must not change: locators
+		// are saved with it.
+		"Chapter 1.cbz":        "Chapter%201.cbz",
+		"It's(1)[a]!.cbz":      "It's(1)[a]!.cbz",
+		"é é.cbz":              "%C3%A9%20%C3%A9.cbz",
+		"a;b,c+d=e&f@g.cbz":    "a;b,c+d=e&f@g.cbz",
+		"/dir/Part 2: End.mp3": "/dir/Part%202:%20End.mp3",
+		// Names a URL parser would split, reject or decode.
+		"Issue #12.cbz":   "Issue%20%2312.cbz",
+		"100%.cbz":        "100%25.cbz",
+		"a%20b.cbz":       "a%2520b.cbz",
+		"Why?.cbz":        "Why%3F.cbz",
+		"Part 2: End.cbz": "Part%202%3A%20End.cbz",
+		"Re:Zero.cbz":     "Re%3AZero.cbz",
+		"dir #1/a(1).cbz": "dir%20%231/a%281%29.cbz",
+	} {
+		u, err := URLFromLiteralPath(path)
+		if !assert.NoError(t, err, path) {
+			continue
+		}
+		assert.Equal(t, expected, u.String(), path)
+		assert.Equal(t, path, u.Path(), path)
+		assert.Empty(t, u.Fragment(), path)
+	}
+}
+
 // The methods documented as returning copies must not mutate the receiver's
 // underlying net/url.URL, which is shared between the copies.
 func TestRemoveFragmentReturnsCopy(t *testing.T) {

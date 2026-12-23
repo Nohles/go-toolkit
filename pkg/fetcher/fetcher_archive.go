@@ -23,12 +23,12 @@ func (f *ArchiveFetcher) Links(ctx context.Context) (manifest.LinkList, error) {
 	links := make(manifest.LinkList, 0, len(entries))
 	for _, af := range entries {
 		fp := path.Clean(af.Path())
-		href, err := manifest.NewHREFFromString(fp, false)
+		href, err := url.URLFromLiteralPath(fp)
 		if err != nil {
 			return nil, err
 		}
 		link := manifest.Link{
-			Href: href,
+			Href: manifest.NewHREF(href),
 		}
 		ext := path.Ext(fp)
 		if ext != "" {

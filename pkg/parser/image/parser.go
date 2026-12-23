@@ -315,7 +315,7 @@ func canonicalComicArchiveHREF(href manifest.HREF) (string, error) {
 	if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") || cleaned != decodedPath {
 		return "", fmt.Errorf("comic archive selection HREF %q contains invalid path traversal", href.String())
 	}
-	canonical, err := url.URLFromDecodedPath(decodedPath)
+	canonical, err := url.URLFromLiteralPath(decodedPath)
 	if err != nil {
 		return "", fmt.Errorf("failed normalizing comic archive selection HREF %q: %w", href.String(), err)
 	}
