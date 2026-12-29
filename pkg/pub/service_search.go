@@ -90,6 +90,7 @@ type CorpusSearchService struct {
 	toc          manifest.LinkList
 
 	engine        search.Engine
+	customEngine  bool
 	pageLength    int
 	maxTotal      int
 	maxQueryRunes int
@@ -100,6 +101,7 @@ type CorpusSearchService struct {
 
 	mu     sync.Mutex
 	corpus *search.Corpus
+	last   *searchResult
 }
 
 // CorpusSearchOption configures a [CorpusSearchService].
@@ -107,12 +109,17 @@ type CorpusSearchOption func(*CorpusSearchService)
 
 // WithSearchEngine replaces the matching engine.
 func WithSearchEngine(e search.Engine) CorpusSearchOption {
-	return func(s *CorpusSearchService) { s.engine = e }
+	return func(s *CorpusSearchService) {
+		s.engine = e
+		s.customEngine = true
+		s.last = nil
+	}
 }
 
 // WithSearchLimits overrides the default caps. Zero values keep defaults.
 func WithSearchLimits(pageLength, maxTotal, maxQueryRunes int, extractLimitBytes int64) CorpusSearchOption {
 	return func(s *CorpusSearchService) {
+		s.last = nil
 		if pageLength > 0 {
 			s.pageLength = pageLength
 		}
@@ -189,14 +196,9 @@ func (s *CorpusSearchService) Search(ctx context.Context, query string) (SearchI
 		return nil, err
 	}
 
-	all, err := s.engine.Find(ctx, corpus, query)
+	all, truncated, err := s.find(ctx, corpus, query)
 	if err != nil {
 		return nil, err
-	}
-	truncated := false
-	if len(all) > s.maxTotal {
-		all = all[:s.maxTotal]
-		truncated = true
 	}
 
 	titleFor := func(href string) string {
@@ -215,6 +217,70 @@ func (s *CorpusSearchService) Search(ctx context.Context, query string) (SearchI
 		titleFor:  titleFor,
 		corpus:    corpus,
 	}, nil
+}
+
+// The service builds one immutable corpus. Keep only its last eligible
+// literal search. Iterators share read-only matches, never cursors or locators.
+type searchResult struct {
+	query     string
+	matches   []search.Match
+	truncated bool
+}
+
+func (s *CorpusSearchService) find(ctx context.Context, corpus *search.Corpus, query string) ([]search.Match, bool, error) {
+	if !s.customEngine {
+		s.mu.Lock()
+		last := s.last
+		s.mu.Unlock()
+		if last != nil && last.query == query {
+			return last.matches, last.truncated, ctx.Err()
+		}
+	}
+
+	// Concurrent misses may scan independently, with their own cancellation.
+	matches, err := s.engine.Find(ctx, corpus, query)
+	if err != nil {
+		return nil, false, err
+	}
+	truncated := len(matches) > s.maxTotal
+	if truncated {
+		matches = matches[:s.maxTotal]
+	}
+	if !s.customEngine && len(matches) > s.pageLength {
+		if err := ctx.Err(); err != nil {
+			return nil, false, err
+		}
+		if result := boundedSearchResult(query, matches, truncated); result != nil {
+			s.mu.Lock()
+			s.last = result
+			s.mu.Unlock()
+			matches = result.matches
+		}
+	}
+	return matches, truncated, nil
+}
+
+func boundedSearchResult(query string, matches []search.Match, truncated bool) *searchResult {
+	// Independent of configurable search limits. A trimmed query or snippet
+	// may reference a much larger string, and truncation can leave a long tail.
+	if len(query) > DefaultMaxQueryRunes*4 || len(matches) > DefaultMaxTotalResults {
+		return nil
+	}
+	remaining := 256 << 10
+	for _, m := range matches {
+		remaining -= len(m.Before) + len(m.Highlight) + len(m.After)
+		if remaining < 0 {
+			return nil
+		}
+	}
+	owned := make([]search.Match, len(matches))
+	for i, m := range matches {
+		m.Before = strings.Clone(m.Before)
+		m.Highlight = strings.Clone(m.Highlight)
+		m.After = strings.Clone(m.After)
+		owned[i] = m
+	}
+	return &searchResult{query: strings.Clone(query), matches: owned, truncated: truncated}
 }
 
 // searchableHrefs lists the hrefs of searchable resources in corpus order.
