@@ -3,6 +3,8 @@ package fetcher
 import (
 	"archive/zip"
 	"bytes"
+	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -197,4 +199,34 @@ func TestArchiveFetcherLiteralEntryNames(t *testing.T) {
 		require.Nil(t, rerr, link.Href.String())
 		assert.Equal(t, names[index], string(content))
 	}
+}
+
+func TestArchiveFetcherStreamDeflatedRange(t *testing.T) {
+	withArchiveFetcher(t, func(a *ArchiveFetcher) {
+		defer a.Close()
+		r := a.Get(t.Context(), manifest.Link{Href: manifest.MustNewHREFFromString("EPUB/s04.xhtml", false)})
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		var out bytes.Buffer
+		n, err := r.Stream(ctx, &out, 90000, 90099)
+		require.EqualValues(t, -1, n)
+		require.NotNil(t, err)
+		require.ErrorIs(t, err.Cause, context.Canceled)
+		require.Zero(t, out.Len())
+
+		full, err := r.Read(t.Context(), 0, 0)
+		require.Nil(t, err)
+		n, err = r.Stream(t.Context(), &out, 90000, 90099)
+		require.Nil(t, err)
+		require.EqualValues(t, 100, n)
+		require.Equal(t, full[90000:90100], out.Bytes())
+
+		_, err = r.Stream(t.Context(), io.Discard, 10, 9)
+		require.NotNil(t, err)
+		require.Equal(t, CodeRequestedRangeNotSatisfiable, err.Code)
+		past := int64(len(full) + 1)
+		_, err = r.Stream(t.Context(), io.Discard, past, past+10)
+		require.NotNil(t, err)
+		require.ErrorIs(t, err.Cause, io.EOF)
+	})
 }
