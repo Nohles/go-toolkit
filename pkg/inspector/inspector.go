@@ -324,11 +324,10 @@ func inspectComic(req Request, result *Result) error {
 		if strings.EqualFold(path.Base(f.Name), "ComicInfo.xml") {
 			info = f
 		}
-		if !f.FileInfo().IsDir() && isImage(f.Name) {
+		if req.IncludeCover && !f.FileInfo().IsDir() && isImage(f.Name) {
 			images = append(images, f)
 		}
 	}
-	sort.Slice(images, func(i, j int) bool { return naturalLess(images[i].Name, images[j].Name) })
 	var comic comicInfo
 	if info != nil {
 		data, readErr := b.read(info, maxMetadataBytes)
@@ -343,6 +342,7 @@ func inspectComic(req Request, result *Result) error {
 		}
 	}
 	if req.IncludeCover && len(images) > 0 {
+		sort.Slice(images, func(i, j int) bool { return naturalLess(images[i].Name, images[j].Name) })
 		candidates := make([]*zip.File, 0, len(images))
 		for _, pageInfo := range comic.Pages {
 			if strings.EqualFold(strings.TrimSpace(pageInfo.Type), "FrontCover") && pageInfo.Image >= 0 && pageInfo.Image < len(images) {
