@@ -59,8 +59,9 @@ func WithoutEmbeddedChapters() Option {
 }
 
 // WithCacheBlockSize sets the block size (in bytes) of the per-file read cache
-// used while probing audio files for rich metadata. The default is 256 KiB. A
-// value <= 0 is ignored and keeps the default. Larger blocks coalesce more reads
+// used while probing audio files for rich metadata. The default is 16 KiB for direct
+// local MP3 files without cache retention and 256 KiB otherwise. Non-positive
+// values are ignored. Larger blocks coalesce more reads
 // into each range request (fewer requests, more bytes); smaller blocks transfer
 // less when reads are scattered.
 func WithCacheBlockSize(size int) Option {
