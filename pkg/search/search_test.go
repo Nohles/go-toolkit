@@ -167,3 +167,36 @@ func TestZWJSequenceQuery(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, matches2, 1)
 }
+
+func TestSegmentCoordinates(t *testing.T) {
+	for _, tc := range []struct {
+		plain, normalized string
+		offsets           []int64
+	}{
+		{"AZ!09", "AZ!09", []int64{0, 1, 2, 3, 4, 5}},
+		{"A船が川", "A船が川", []int64{0, 1, 4, 7, 10}},
+		// Length-changing NFC uses proportional offsets within the segment,
+		// even if they fall inside a multibyte source character.
+		{"X 船か\u3099川Z", "X 船が川Z", []int64{0, 1, 2, 5, 8, 11, 15}},
+		{"ßﬃa\u0301B", "ßﬃáB", []int64{0, 2, 4, 6, 9}},
+		{"a\xff船", "a\uFFFD船", []int64{0, 1, 2, 5}},
+	} {
+		t.Run(tc.plain, func(t *testing.T) {
+			rt := extract(t, tc.plain).resources[0]
+			assert.Equal(t, []byte(tc.plain), rt.plain)
+			assert.Equal(t, []rune(tc.normalized), rt.normRunes)
+			assert.Equal(t, tc.offsets, rt.plainOff)
+
+			var folded []rune
+			var indices []int32
+			for i, r := range []rune(tc.normalized) {
+				for _, f := range foldRune(r) {
+					folded = append(folded, f)
+					indices = append(indices, int32(i))
+				}
+			}
+			assert.Equal(t, folded, rt.foldRunes)
+			assert.Equal(t, indices, rt.srcIdx)
+		})
+	}
+}
