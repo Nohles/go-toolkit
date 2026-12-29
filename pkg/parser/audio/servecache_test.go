@@ -161,3 +161,72 @@ func TestProbeRetentionRoundTrip(t *testing.T) {
 	retained := newReadCache(&servedResource{data: data}, int64(len(data)), 0, true)
 	assert.True(t, retained.retain)
 }
+
+type streamWriter func([]byte) (int, error)
+
+func (w streamWriter) Write(p []byte) (int, error) { return w(p) }
+
+func TestRetainedCacheSingleBlockStream(t *testing.T) {
+	block := []byte("abcdef")
+	src := &servedResource{data: []byte("01234567abcdef")}
+	res := &cachedResource{Resource: src, cache: &retainedCache{
+		size: 14, blockSize: 8, blocks: map[int64][]byte{1: block},
+	}}
+
+	b, err := res.Read(t.Context(), 9, 11)
+	require.Nil(t, err)
+	b[0] = 'X'
+	require.Equal(t, "abcdef", string(block))
+
+	for _, end := range []int64{9, 11, 13} {
+		n, err := res.Stream(t.Context(), streamWriter(func(p []byte) (int, error) {
+			require.Equal(t, block[1:end-7], p)
+			require.Same(t, &block[1], &p[0])
+			require.Equal(t, len(p), cap(p))
+			return len(p), nil
+		}), 9, end)
+		require.Nil(t, err)
+		require.Equal(t, end-8, n)
+	}
+
+	n, err := res.Stream(t.Context(), streamWriter(func(p []byte) (int, error) {
+		return 2, io.ErrClosedPipe
+	}), 9, 13)
+	require.Equal(t, int64(2), n)
+	require.NotNil(t, err)
+	require.ErrorIs(t, err.Cause, io.ErrClosedPipe)
+	_, streams, _ := src.counts()
+	require.Zero(t, streams)
+
+	// Preserve delegation of the unwritten suffix after a short, nil-error write.
+	var buf bytes.Buffer
+	n, err = res.Stream(t.Context(), streamWriter(func(p []byte) (int, error) {
+		if buf.Len() == 0 {
+			p = p[:2]
+		}
+		return buf.Write(p)
+	}), 9, 13)
+	require.Nil(t, err)
+	require.Equal(t, int64(5), n)
+	require.Equal(t, "bcdef", buf.String())
+	_, streams, _ = src.counts()
+	require.Equal(t, 1, streams)
+}
+
+func TestRetainedCacheStreamPrefixFallback(t *testing.T) {
+	cache := &retainedCache{size: 14, blockSize: 4, blocks: map[int64][]byte{
+		0: []byte("abcd"), 1: []byte("efgh"), 3: []byte("mn"),
+	}}
+	for _, tc := range []struct {
+		start, end int64
+		want       string
+	}{
+		{2, 5, "cdef"}, // spans two cached blocks
+		{6, 9, "gh"},   // ends in a missing block
+		{12, 14, "mn"}, // extends beyond EOF
+	} {
+		got := cache.streamPrefix(tc.start, tc.end)
+		require.Equal(t, tc.want, string(got))
+		require.NotSame(t, &cache.blocks[tc.start/4][tc.start%4], &got[0])
+	}
+}

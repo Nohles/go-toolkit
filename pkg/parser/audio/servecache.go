@@ -63,16 +63,14 @@ func (c *retainedCache) slice(start, end int64) ([]byte, bool) {
 	return out, true
 }
 
-// prefix returns a copy of the longest cached run of bytes beginning exactly at
-// start, capped at end (inclusive). It returns nil when the byte at start is
-// not cached.
-func (c *retainedCache) prefix(start, end int64) []byte {
-	if c.size <= 0 || start < 0 || end < start || start >= c.size {
+// streamPrefix returns the longest cached run starting at start, up to
+// requestedEnd (inclusive). A single-block hit borrows immutable cache data
+// for the synchronous Write only. io.Writer must not modify or retain it.
+func (c *retainedCache) streamPrefix(start, requestedEnd int64) []byte {
+	if c.size <= 0 || start < 0 || requestedEnd < start || start >= c.size {
 		return nil
 	}
-	if end >= c.size {
-		end = c.size - 1
-	}
+	end := min(requestedEnd, c.size-1)
 
 	var out []byte
 	for pos := start; pos <= end; {
@@ -86,6 +84,9 @@ func (c *retainedCache) prefix(start, end int64) []byte {
 		hi := min(end-base+1, int64(len(blk)))
 		if lo >= hi {
 			break
+		}
+		if pos == start && base+hi > requestedEnd {
+			return blk[lo:hi:hi]
 		}
 		out = append(out, blk[lo:hi]...)
 		pos = base + hi
@@ -154,7 +155,7 @@ func (r *cachedResource) Stream(ctx context.Context, w io.Writer, start, end int
 		return r.Resource.Stream(ctx, w, start, end)
 	}
 
-	pre := r.cache.prefix(s, e)
+	pre := r.cache.streamPrefix(s, e)
 	if len(pre) == 0 {
 		return r.Resource.Stream(ctx, w, start, end)
 	}
