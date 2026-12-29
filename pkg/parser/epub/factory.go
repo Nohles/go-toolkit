@@ -46,9 +46,16 @@ func (f PublicationFactory) Create() manifest.Manifest {
 	for _, item := range mani {
 		f.itemById[item.ID] = item
 	}
-	f.itemrefByIdref = make(map[string]ItemRef, len(spine.itemrefs))
+	validLinearCount := 0
+	f.itemrefByIdref = make(map[string]ItemRef, min(len(spine.itemrefs), len(f.itemById)))
 	for _, v := range spine.itemrefs {
+		if _, ok := f.itemById[v.idref]; !ok {
+			continue
+		}
 		f.itemrefByIdref[v.idref] = v
+		if v.linear {
+			validLinearCount++
+		}
 	}
 
 	// Compute Metadata
@@ -62,8 +69,8 @@ func (f PublicationFactory) Create() manifest.Manifest {
 	// Compute Links
 	// Any linear occurrence excludes an item from resources, even if a later
 	// itemref for the same ID is nonlinear. Keep duplicates in spine order.
-	linearIDs := make(map[string]struct{}, len(spine.itemrefs))
-	readingOrder := make(manifest.LinkList, 0, len(spine.itemrefs))
+	linearIDs := make(map[string]struct{}, min(validLinearCount, len(f.itemById)))
+	readingOrder := make(manifest.LinkList, 0, validLinearCount)
 	for _, ref := range spine.itemrefs {
 		if !ref.linear {
 			continue

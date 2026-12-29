@@ -32,6 +32,7 @@ func TestPublicationFactorySpineMembership(t *testing.T) {
 	}}
 
 	got := f.Create()
+	assert.Equal(t, 3, cap(got.ReadingOrder), "reserve links only for resolved linear occurrences")
 	b := manifest.Link{
 		Href:       manifest.MustNewHREFFromString("b.xhtml", false),
 		Properties: manifest.Properties{"page": "left"},
