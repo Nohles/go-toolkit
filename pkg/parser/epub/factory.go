@@ -42,11 +42,11 @@ func (f PublicationFactory) Create() manifest.Manifest {
 			items:       v,
 		}
 	}
-	f.itemById = make(map[string]Item)
+	f.itemById = make(map[string]Item, len(mani))
 	for _, item := range mani {
 		f.itemById[item.ID] = item
 	}
-	f.itemrefByIdref = make(map[string]ItemRef)
+	f.itemrefByIdref = make(map[string]ItemRef, len(spine.itemrefs))
 	for _, v := range spine.itemrefs {
 		f.itemrefByIdref[v.idref] = v
 	}
@@ -60,28 +60,24 @@ func (f PublicationFactory) Create() manifest.Manifest {
 	}
 
 	// Compute Links
-	var readingOrderIds []string
-	for _, v := range spine.itemrefs {
-		if v.linear {
-			readingOrderIds = append(readingOrderIds, v.idref)
+	// Any linear occurrence excludes an item from resources, even if a later
+	// itemref for the same ID is nonlinear. Keep duplicates in spine order.
+	linearIDs := make(map[string]struct{}, len(spine.itemrefs))
+	readingOrder := make(manifest.LinkList, 0, len(spine.itemrefs))
+	for _, ref := range spine.itemrefs {
+		if !ref.linear {
+			continue
 		}
-	}
-	readingOrder := make(manifest.LinkList, 0, len(readingOrderIds))
-	for _, id := range readingOrderIds {
-		item, ok := f.itemById[id]
-		if ok {
+		if item, ok := f.itemById[ref.idref]; ok {
+			linearIDs[ref.idref] = struct{}{}
 			readingOrder = append(readingOrder, f.computeLink(item, []string{}))
 		}
 	}
-	var resourceItems []Item
+	resources := make(manifest.LinkList, 0, len(mani)-len(linearIDs))
 	for _, item := range mani {
-		if !extensions.Contains(readingOrderIds, item.ID) {
-			resourceItems = append(resourceItems, item)
+		if _, linear := linearIDs[item.ID]; !linear {
+			resources = append(resources, f.computeLink(item, []string{}))
 		}
-	}
-	resources := make(manifest.LinkList, 0, len(resourceItems))
-	for _, item := range resourceItems {
-		resources = append(resources, f.computeLink(item, []string{}))
 	}
 
 	ret := manifest.Manifest{
