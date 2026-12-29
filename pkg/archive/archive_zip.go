@@ -39,6 +39,18 @@ func (e *gozipArchiveEntry) hasRawFileAccess() bool {
 	return e.path != "" && e.file.Flags&zipFlagEncrypted == 0
 }
 
+// LocalStoredReader returns a sequential reader for an unencrypted, stored
+// entry in a local ZIP. It borrows the archive's file handle and must only be
+// used while the archive is open. Other sources require normal ranged reads.
+func LocalStoredReader(entry Entry) (io.Reader, bool) {
+	e, ok := entry.(*gozipArchiveEntry)
+	if !ok || !e.hasRawFileAccess() || e.file.Method != zip.Store || e.file.CompressedSize64 != e.file.UncompressedSize64 {
+		return nil, false
+	}
+	r, err := e.file.OpenRaw()
+	return r, err == nil
+}
+
 // streamRawFromFile copies length raw bytes of the entry, skipping the first
 // start bytes, straight from a fresh handle on the archive file. The source
 // reaching w is a bare *os.File (wrapped only by io.CopyN's *io.LimitedReader,
