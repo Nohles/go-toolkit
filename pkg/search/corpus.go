@@ -205,30 +205,31 @@ func extractResource(index int, href string, raw []byte) *resourceText {
 
 	// emitSegment appends one non-space NFC segment.
 	emitSegment := func(seg []byte, segPlainBase int64) {
-		if len(seg) == 0 {
-			return
+		nfc := norm.NFC.String(string(seg))
+		// Preserve byte offsets for equal lengths. Otherwise interpolate
+		// by normalized rune position, counting the segment only once.
+		totalRunes := 0
+		if len(nfc) != len(seg) {
+			totalRunes = utf8.RuneCountInString(nfc)
 		}
-		var nfcStr string
-		if norm.NFC.IsNormalString(string(seg)) {
-			nfcStr = string(seg)
-		} else {
-			nfcStr = norm.NFC.String(string(seg))
-		}
-
-		for bi := 0; bi < len(nfcStr); {
-			r, size := utf8.DecodeRuneInString(nfcStr[bi:])
-			if size == 0 {
-				size = 1
+		first := len(rt.normRunes)
+		for bi, r := range nfc {
+			ni := len(rt.normRunes)
+			offset := bi
+			if totalRunes != 0 {
+				offset = (ni - first) * len(seg) / totalRunes
 			}
-			poff := segPlainBase + approximateSourceOffset(string(seg), nfcStr, bi)
 			rt.normRunes = append(rt.normRunes, r)
-			rt.plainOff = append(rt.plainOff, poff)
-			ni := int32(len(rt.normRunes) - 1)
+			rt.plainOff = append(rt.plainOff, segPlainBase+int64(offset))
+			if r < utf8.RuneSelf {
+				rt.foldRunes = append(rt.foldRunes, unicode.ToLower(r))
+				rt.srcIdx = append(rt.srcIdx, int32(ni))
+				continue
+			}
 			for _, fr := range foldRune(r) {
 				rt.foldRunes = append(rt.foldRunes, fr)
-				rt.srcIdx = append(rt.srcIdx, ni)
+				rt.srcIdx = append(rt.srcIdx, int32(ni))
 			}
-			bi += size
 		}
 		lastNL = false
 	}
@@ -295,25 +296,6 @@ func extractResource(index int, href string, raw []byte) *resourceText {
 			}
 		}
 	}
-}
-
-// approximateSourceOffset maps byte offset bi inside the NFC form nfc of a
-// source segment back to an offset inside seg. Exact when lengths match;
-// otherwise interpolated by rune proportion.
-func approximateSourceOffset(seg, nfc string, bi int) int64 {
-	if len(seg) == len(nfc) {
-		return int64(bi)
-	}
-	runesBefore := utf8.RuneCountInString(nfc[:bi])
-	totalSrc := utf8.RuneCountInString(seg)
-	if totalSrc == 0 {
-		return 0
-	}
-	totalDst := utf8.RuneCountInString(nfc)
-	if totalDst == 0 {
-		return 0
-	}
-	return int64(runesBefore * len(seg) / totalDst)
 }
 
 // foldRune returns the full case-folded form of r. Most runes fold to a
