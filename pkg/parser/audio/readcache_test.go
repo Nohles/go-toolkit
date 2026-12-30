@@ -2,9 +2,12 @@ package audio
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/nohles/go-toolkit/pkg/fetcher"
+	"github.com/nohles/go-toolkit/pkg/manifest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -96,4 +99,54 @@ func TestReadCacheCustomBlockSize(t *testing.T) {
 	require.Nil(t, err)
 	assert.Equal(t, data[200<<10:(200<<10)+10], b)
 	assert.Equal(t, 2, src.reads)
+}
+
+func TestProbeCacheBlockSize(t *testing.T) {
+	mp3 := manifest.Link{Href: manifest.MustNewHREFFromString("track.MP3", false)}
+	m4a := manifest.Link{Href: manifest.MustNewHREFFromString("track.m4a", false)}
+	local := fetcher.NewFileResource(mp3, filepath.Join(t.TempDir(), "track.MP3"))
+	defer local.Close()
+	wrapped := &countingResource{Resource: local}
+	for _, tc := range []struct {
+		name   string
+		res    fetcher.Resource
+		link   manifest.Link
+		block  int64
+		retain bool
+		want   int64
+	}{
+		{"local MP3", local, mp3, 0, false, 16 << 10},
+		{"explicit 256 KiB", local, mp3, 256 << 10, false, 256 << 10},
+		{"custom", local, mp3, 64 << 10, false, 64 << 10},
+		{"retained", local, mp3, 0, true, 256 << 10},
+		{"other format", local, m4a, 0, false, 256 << 10},
+		{"indirect", wrapped, mp3, 0, false, 256 << 10},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := newProbeCache(tc.res, tc.link, 1<<20, tc.block, tc.retain)
+			assert.Equal(t, tc.want, c.blockSize)
+		})
+	}
+}
+
+func TestLocalMP3ProbeCacheRetryAcrossBlocks(t *testing.T) {
+	link := manifest.Link{Href: manifest.MustNewHREFFromString("track.mp3", false)}
+	path := filepath.Join(t.TempDir(), "track.mp3")
+	res := fetcher.NewFileResource(link, path)
+	defer res.Close()
+	data := make([]byte, 400<<10)
+	for i := range data {
+		data[i] = byte(i ^ (i >> 14))
+	}
+	c := newProbeCache(res, link, int64(len(data)), 0, false)
+	_, err := c.Read(t.Context(), 0, 9)
+	require.NotNil(t, err)
+	require.NoError(t, os.WriteFile(path, data, 0600))
+	header, err := c.Read(t.Context(), 0, 9)
+	require.Nil(t, err)
+	require.Equal(t, data[:10], header)
+	// A large ID3 tag spans the cached header and multiple new blocks.
+	tag, err := c.Read(t.Context(), 10, 350<<10)
+	require.Nil(t, err)
+	require.Equal(t, data[10:(350<<10)+1], tag)
 }

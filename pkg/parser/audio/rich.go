@@ -155,6 +155,15 @@ type probedItem struct {
 	cache *retainedCache // Blocks fetched while probing, when retention is enabled
 }
 
+// Direct local MP3 probes usually need only the header. Keep larger default
+// blocks for expensive range requests and caches reused during playback.
+func newProbeCache(res fetcher.Resource, link manifest.Link, size, blockSize int64, retain bool) *readCache {
+	if _, local := res.(*fetcher.FileResource); local && !retain && blockSize <= 0 && audioFamily(link) == familyMP3 {
+		blockSize = 16 << 10
+	}
+	return newReadCache(res, size, blockSize, retain)
+}
+
 // probeReadingOrderItem reads the tags and probes the duration/bitrate/chapters
 // of a single reading-order resource, always releasing the resource handle.
 // concurrency bounds the parallel reads used within the file (e.g. fetching
@@ -167,7 +176,7 @@ type probedItem struct {
 func probeReadingOrderItem(ctx context.Context, res fetcher.Resource, link manifest.Link, extractChapters bool, blockSize int64, concurrency int, retain bool) probedItem {
 	defer res.Close()
 	size, _ := res.Length(ctx)
-	cached := newReadCache(res, size, blockSize, retain)
+	cached := newProbeCache(res, link, size, blockSize, retain)
 	tags := readAudioTags(cached)
 	item := probedItem{tags: tags, probe: probeAudioFile(ctx, cached, link, tags, extractChapters, concurrency)}
 	if retain {
