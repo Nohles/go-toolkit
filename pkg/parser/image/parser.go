@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"image/jpeg"
+	"io"
 	pathpkg "path"
 	"path/filepath"
 	"regexp"
@@ -175,6 +177,16 @@ func (p ImageParser) probeReadingOrderDimensions(ctx context.Context, fetcher fe
 func probeLinkDimensions(ctx context.Context, f fetcher.Fetcher, link manifest.Link) (uint, uint, error) {
 	resource := f.Get(ctx, link)
 	defer resource.Close()
+	// Most JPEGs need only the first KiB. Let the decoder keep reading
+	// through long APP segments without reopening the entry. Fall through
+	// on failure to preserve format sniffing and the usual probe errors.
+	if link.MediaType != nil && link.MediaType.Equal(&mediatype.JPEG) {
+		if r, ok := fetcher.LocalStoredReader(resource); ok {
+			if width, height, ok := probeStoredJPEG(r); ok {
+				return width, height, nil
+			}
+		}
+	}
 	read := func(n int64) ([]byte, error) {
 		data, rerr := resource.Read(ctx, 0, n-1)
 		if rerr != nil {
@@ -187,6 +199,16 @@ func probeLinkDimensions(ctx context.Context, f fetcher.Fetcher, link manifest.L
 		return 0, 0, fmt.Errorf("failed probing dimensions of %s: %w", link.Href.String(), err)
 	}
 	return width, height, nil
+}
+
+func probeStoredJPEG(r io.Reader) (uint, uint, bool) {
+	limited := io.LimitReader(r, analyzer.DimensionProbeMaxBytes)
+	header := io.MultiReader(io.LimitReader(limited, 1024), limited)
+	cfg, err := jpeg.DecodeConfig(header)
+	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 {
+		return 0, 0, false
+	}
+	return uint(cfg.Width), uint(cfg.Height), true
 }
 
 var allowed_extensions_image = map[string]struct{}{"acbf": {}, "xml": {}, "txt": {}, "json": {}}

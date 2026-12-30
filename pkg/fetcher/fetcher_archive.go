@@ -139,6 +139,16 @@ type entryResource struct {
 	properties manifest.Properties
 }
 
+// LocalStoredReader exposes a local ZIP entry for incremental reads during
+// the resource's lifetime. Transformed and non-archive resources are excluded.
+func LocalStoredReader(resource Resource) (io.Reader, bool) {
+	r, ok := resource.(*entryResource)
+	if !ok {
+		return nil, false
+	}
+	return archive.LocalStoredReader(r.entry)
+}
+
 // File implements Resource
 func (r *entryResource) File() string {
 	return ""
