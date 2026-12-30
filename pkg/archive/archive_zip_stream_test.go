@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"compress/flate"
 	"compress/gzip"
+	"context"
 	"io"
 	"math"
 	"os"
@@ -239,4 +240,37 @@ func TestZipLocalDeflateStreamsSmallChunks(t *testing.T) {
 		require.Equal(t, n, w.total)
 		require.LessOrEqual(t, w.max, 32<<10)
 	})
+}
+
+type cancelOnRead struct {
+	io.ReadCloser
+	cancel context.CancelFunc
+}
+
+func (r cancelOnRead) Read(p []byte) (int, error) {
+	n, err := r.ReadCloser.Read(p)
+	r.cancel()
+	return n, err
+}
+
+func TestZipStreamCancelDuringPrefix(t *testing.T) {
+	data := makeStreamTestZip(t)
+	for _, start := range []int64{1, 100_000} {
+		ctx, cancel := context.WithCancel(t.Context())
+		zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+		require.NoError(t, err)
+		zr.RegisterDecompressor(zip.Deflate, func(r io.Reader) io.ReadCloser {
+			return cancelOnRead{flate.NewReader(r), cancel}
+		})
+		e := gozipArchiveEntry{file: zr.File[1]}
+		var out bytes.Buffer
+		n, err := e.StreamWithContext(ctx, &out, start, start+10)
+		cancel()
+		require.ErrorIs(t, err, context.Canceled)
+		require.Positive(t, n)
+		if start > 1 {
+			require.Less(t, n, start)
+		}
+		require.Zero(t, out.Len())
+	}
 }

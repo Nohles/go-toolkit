@@ -175,9 +175,20 @@ func (r *entryResource) Read(ctx context.Context, start int64, end int64) ([]byt
 	return nil, Other(err)
 }
 
+// Entries may opt into cancellation without changing archive.Entry.
+type contextStreamer interface {
+	StreamWithContext(context.Context, io.Writer, int64, int64) (int64, error)
+}
+
 // Stream implements Resource
 func (r *entryResource) Stream(ctx context.Context, w io.Writer, start int64, end int64) (int64, *ResourceError) {
-	n, err := r.entry.Stream(w, start, end)
+	var n int64
+	var err error
+	if entry, ok := r.entry.(contextStreamer); ok {
+		n, err = entry.StreamWithContext(ctx, w, start, end)
+	} else {
+		n, err = r.entry.Stream(w, start, end)
+	}
 	if err == nil {
 		return n, nil
 	}

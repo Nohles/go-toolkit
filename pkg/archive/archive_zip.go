@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"compress/flate"
+	"context"
 	"encoding/binary"
 	"io"
 	"io/fs"
@@ -235,6 +236,25 @@ func (e *gozipArchiveEntry) Read(start int64, end int64) ([]byte, error) {
 }
 
 func (e *gozipArchiveEntry) Stream(w io.Writer, start int64, end int64) (int64, error) {
+	return e.StreamWithContext(context.Background(), w, start, end)
+}
+
+// prefixReader checks cancellation between decompression reads while retaining
+// io.CopyN's pooled discard buffer and short-read semantics.
+type prefixReader struct {
+	ctx context.Context
+	src io.Reader
+}
+
+func (r prefixReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.src.Read(p)
+}
+
+// StreamWithContext allows a request to stop inflating a discarded range prefix.
+func (e *gozipArchiveEntry) StreamWithContext(ctx context.Context, w io.Writer, start, end int64) (int64, error) {
 	if end < start {
 		return -1, errors.New("range not satisfiable")
 	}
@@ -310,8 +330,19 @@ func (e *gozipArchiveEntry) Stream(w io.Writer, start int64, end int64) (int64, 
 			if _, err := skr.Seek(start, io.SeekStart); err != nil {
 				return -1, err
 			}
-		} else if n, err := io.CopyN(io.Discard, f, start); err != nil {
-			return n, err
+		} else {
+			prefix := f
+			if ctx.Done() != nil {
+				prefix = prefixReader{ctx, f}
+			}
+			n, err := io.CopyN(io.Discard, prefix, start)
+			if err == nil {
+				// Cancellation during the final prefix read must also stop delivery.
+				err = ctx.Err()
+			}
+			if err != nil {
+				return n, err
+			}
 		}
 	}
 	n, err := e.copyRange(w, f, end-start+1)
